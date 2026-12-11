@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.0.1] — 2026-12-11
+
+### Fixed
+- **Quadrotor controller stability.** The iLQR stage/terminal cost now penalizes
+  the **deviation of the rotor commands from the hover trim** `u_trim = mg/4`
+  (i.e. `½(u−u_trim)ᵀR(u−u_trim)`) instead of the raw control `½uᵀRu`. This is
+  the standard trim-shifted control cost: hovering thrust is no longer taxed,
+  so the controller holds the equilibrium exactly instead of slowly drifting
+  and oscillating in altitude. A regression test (`test_closed_loop_mpc.jl`,
+  "iLQR holds a hover setpoint") verifies the quadrotor holds its position with
+  `< 0.05 m` drift over many receding-horizon steps.
+
+  > Note: this stabilizes the hover/regulation equilibrium. Fully robust
+  > receding-horizon tracking of **translational** maneuvers (autonomous slalom
+  > to a distant goal with 0 collisions) remains an open item — see README.
+
 ## [1.0.0] — 2026-12-11
 
 ### Added

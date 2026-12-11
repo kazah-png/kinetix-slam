@@ -198,14 +198,17 @@ end
 
 function _stage_cost_derivs(x, xr, u, cp::ILQRParams)
     err = x - xr
+    du = u .- _trim_u(cp)          # pay for deviation from the hover trim
     Lb, gb, Hb = barrier_terms(x, cp)
-    L = 0.5 * (err' * cp.Q * err) + 0.5 * (u' * cp.R * u) + Lb
+    L = 0.5 * (err' * cp.Q * err) + 0.5 * (du' * cp.R * du) + Lb
     lx = cp.Q * err .+ gb
     lxx = cp.Q .+ Hb
-    lu = cp.R * u
+    lu = cp.R * du
     luu = cp.R
     return L, lx, lxx, lu, luu
 end
+
+_trim_u(cp::ILQRParams) = fill(cp.quad.m * cp.quad.g / 4, 4)
 
 function _total_traj_cost(x0, xseq, useq, ref, cp::ILQRParams)
     N = cp.N
@@ -222,6 +225,7 @@ end
 function _stage_cost(x, xr, u, cp::ILQRParams)
     _, lx, lxx, lu, luu = _stage_cost_derivs(x, xr, u, cp)
     err = x - xr
+    du = u .- _trim_u(cp)
     Lb, _, _ = barrier_terms(x, cp)
-    return 0.5 * (err' * cp.Q * err) + 0.5 * (u' * cp.R * u) + Lb
+    return 0.5 * (err' * cp.Q * err) + 0.5 * (du' * cp.R * du) + Lb
 end

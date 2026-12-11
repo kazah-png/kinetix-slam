@@ -6,7 +6,7 @@ using .KinetixSLAM
 using .KinetixSLAM: solve_ilqr, ILQRParams, QuadParams, CylinderObstacle,
                     VIOEstimator, estimator_update!, _project_down,
                     scene_obstacles, make_ground_map, se3, state_R,
-                    barrier_terms
+                    barrier_terms, step
 using LinearAlgebra, StaticArrays, Random
 
 rng = MersenneTwister(11)
@@ -27,6 +27,25 @@ rng = MersenneTwister(11)
     d0 = norm(x0[1:3] - goal)
     df = norm(x_seq[:, end][1:3] - goal)
     @test df < d0          # the planned path strictly reduces distance to goal
+end
+
+@testset "iLQR holds a hover setpoint (trim-shifted control cost)" begin
+    quad = QuadParams()
+    cp = ILQRParams(N=30, dt=0.05, quad=quad, max_iters=30, u_max=16.0,
+                    Q = Diagonal(vcat([5.,5.,10.],[10.,10.,14.],fill(1.,3),fill(1.,3))),
+                    Qf = Diagonal(vcat([10.,10.,14.],[15.,15.,20.],fill(2.,3),fill(2.,3))),
+                    R = 0.5 .* Matrix{Float64}(I, 4, 4))
+    x = [0.0,0.0,1.0, 0,0,0, 0,0,0, 0,0,0]
+    goal = [0.0,0.0,1.0]
+    prev_u = nothing
+    for st in 1:40
+        ref = zeros(12, cp.N)
+        for k in 1:cp.N; ref[1:3,k] .= goal; end
+        u_seq, _, _ = solve_ilqr(x, ref, cp; init_u=prev_u)
+        prev_u = u_seq
+        for s in 1:5; x = step(x, u_seq[:,1], 0.01, quad); end
+    end
+    @test norm(x[1:3] - goal) < 0.05     # quad stays on the hover setpoint
 end
 
 @testset "log-barrier obstacle penalty" begin

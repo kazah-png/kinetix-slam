@@ -2,7 +2,7 @@
 name = "KinetixSLAM"
 uuid = "07f8d8fe-0b0b-45ce-98b6-a3678e8a5fd6"
 authors = ["Kinetic Robotics Lab <kinetix@example.com>"]
-version = "1.0.0"
+version = "1.0.1"
 
 [deps]
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
