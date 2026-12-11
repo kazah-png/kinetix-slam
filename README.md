@@ -1,0 +1,184 @@
+# KINETIX-SLAM
+
+**Lie-Group Visual-Inertial Odometry & Nonlinear MPC Engine (Julia)**
+
+A self-contained 3D **Visual-Inertial Odometry (VIO) factor-graph solver** and
+**nonlinear Model-Predictive-Control (iLQR / MPC) engine**, written from scratch
+in Julia using only the **Standard Library**, `StaticArrays` and `Test` — with
+**zero** external SLAM or trajectory-optimization packages.
+
+Unlike naive Euler-angle estimators (which suffer gimbal lock and linearization
+drift), KINETIX-SLAM works directly on the **Special Euclidean / Orthogonal Lie
+groups** `SE(3)` and `SO(3)`, using:
+
+* exact closed-form exponential / logarithmic maps and **right Jacobians**
+  `J_r(φ)` (with Taylor branches near the identity and an `atan2`-based log that
+  stays machine-precision even at angles arbitrarily close to `π`),
+* **Forster et al. (2017) on-manifold IMU preintegration** with analytical bias
+  Jacobians and a `9×9` covariance,
+* a **sparse Levenberg–Marquardt factor-graph optimizer** with **Schur-complement
+  marginalization** of 3D landmarks and a sparse Cholesky solve,
+* an **Iterative LQR (iLQR)** trajectory optimizer guiding a `6-DoF` quadrotor
+  through `3D` obstacle fields using the live estimated state,
+* an end-to-end **closed-loop simulation** feeding noisy IMU + camera into VIO
+  and then into the iLQR controller.
+
+---
+
+## Repository layout
+
+```text
+kinetix-slam/
+├── Project.toml              # Julia package manifest (name, UUID, stdlib deps)
+├── README.md
+├── LICENSE                   # MIT
+├── CHANGELOG.md
+├── .gitignore
+├── .github/workflows/ci.yml
+├── src/
+│   ├── KinetixSLAM.jl        # package entry point & run_closed_loop_demo()
+│   ├── lie/so3.jl            # SO(3) exp/log, hat/vee, left & right Jacobians
+│   ├── lie/se3.jl            # SE(3) transforms, Adjoint, boxplus/boxminus
+│   ├── imu/preintegration.jl # Forster on-manifold IMU preintegration
+│   ├── vision/camera.jl      # pinhole + Brown–Conrady projection, Jacobians
+│   ├── vision/frontend.jl    # synthetic world, 8-point RANSAC essential matrix
+│   ├── backend/factor_graph.jl # prior / IMU / visual factors & residuals
+│   ├── backend/optimizer.jl  # sparse LM with Schur-complement marginalization
+│   ├── control/quadrotor.jl  # 6-DoF quadrotor dynamics (RK4) + linearization
+│   ├── control/ilqr_mpc.jl   # iLQR with log-barrier obstacle avoidance
+│   └── sim/closed_loop.jl    # end-to-end VIO + MPC flight simulation
+├── test/                     # lie groups, IMU preint, BA, closed-loop MPC
+└── docs/
+    ├── LIE_MANIFOLDS.md      # SO(3)/SE(3) maps, right Jacobians, Schur
+    └── VIO_AND_MPC.md        # IMU preintegration, sliding-window, iLQR Riccati
+```
+
+## Quick start
+
+```julia
+julia> using Pkg; Pkg.activate("."); Pkg.instantiate()
+julia> include("src/KinetixSLAM.jl"); using .KinetixSLAM
+
+# run the full test suite (CI equivalent)
+julia> using Pkg; Pkg.test()                       # or the local runner:
+julia> # include("test/runtests.jl")
+
+# run the closed-loop VIO + MPC flight demo
+julia> result = run_closed_loop_demo()
+```
+
+## Lie-group kernels
+
+On `SO(3)` the group elements are rotation matrices with the hat operator
+`(·)^: ℝ³ → 𝔰𝔬(3)`. The exponential map is Rodrigues,
+
+$$
+\exp(\boldsymbol\phi^\wedge)=\mathbf I + \frac{\sin\|\boldsymbol\phi\|}{\|\boldsymbol\phi\|}
+\boldsymbol\phi^\wedge
++ \frac{1-\cos\|\boldsymbol\phi\|}{\|\boldsymbol\phi\|^2}(\boldsymbol\phi^\wedge)^2,
+$$
+
+with a Taylor branch `exp(x^) ≈ I + x^ + ½(x^)²` for `‖φ‖ < 10⁻⁷`. The **right
+Jacobian** used throughout the factor graph is the one verifying
+
+$$
+J_r(\phi) = \left(\mathbf I - \frac{1-\cos\theta}{\theta^2}[\phi]_\times +
+\frac{\theta-\sin\theta}{\theta^3}[\phi]_\times^2\right)^{-1},\qquad
+\log(\operatorname{Exp}(\phi)\operatorname{Exp}(\varepsilon))
+= \phi + J_r(\phi)\,\varepsilon + O(\|\varepsilon\|^2),
+$$
+
+which is validated in `test/test_lie_groups.jl` against the central finite
+difference to `10⁻¹¹`. On `SE(3)` the boxplus / boxminus operators are
+
+$$
+\mathcal X \boxplus \delta\boldsymbol\xi = \mathcal X \exp(\delta\boldsymbol\xi^\wedge),
+\qquad
+\mathcal Y \boxminus \mathcal X = \log(\mathcal X^{-1}\mathcal Y)^\vee,
+$$
+
+and the adjoint representation is $\operatorname{Ad}_{T} = \begin{bmatrix}R & t^\wedge R\\0 & R\end{bmatrix}$.
+
+## IMU preintegration (Forster et al. 2017)
+
+Between two keyframes separated by time `Δt`, high-rate noisy gyroscope
+`ω̃_k` and accelerometer `ã_k` samples (200 Hz) are integrated on the manifold,
+
+$$
+\begin{aligned}
+\Delta \mathbf R &\leftarrow \Delta \mathbf R \,\operatorname{Exp}\!\big((\tilde\omega_k - b_g)\Delta t\big), \\
+\Delta \mathbf v &\leftarrow \Delta \mathbf v + \Delta \mathbf R\,(\tilde a_k - b_a)\Delta t, \\
+\Delta \mathbf p &\leftarrow \Delta \mathbf p + \Delta \mathbf v\,\Delta t + \tfrac12 \Delta\mathbf R\,(\tilde a_k-b_a)\Delta t^2,
+\end{aligned}
+$$
+
+together with the `9×9` noise covariance `Σ_ij` (via the Forster
+`(A, B)` transition / noise matrices) and the first-order bias Jacobians
+`∂ΔR/∂b_g`, `∂Δv/∂b_g`, `∂Δv/∂b_a`, `∂Δp/∂b_g`, `∂Δp/∂b_a`. During bundle
+adjustment the biases are updated with a *linear* correction
+
+$$
+\Delta\tilde{\mathbf R}(b+\delta b) \approx
+\Delta\tilde{\mathbf R}(b)\operatorname{Exp}\!\big((J_{\Delta R}^{g}\,\delta b)^\wedge\big),
+\quad
+\Delta\tilde{\mathbf v} \approx \Delta\mathbf v + J_{\Delta v}^{g}\,\delta b_g + J_{\Delta v}^{a}\,\delta b_a,
+\qquad
+\text{etc.}
+$$
+
+so the raw samples never need to be re-integrated.
+
+## Sparse factor-graph optimization
+
+The optimizer minimizes the Mahalanobis objective
+
+$$
+\min_{\mathcal X}\;
+\|\mathbf r_0\|_{\Sigma_0}^2 +
+\sum_{(i,j)}\|\mathbf r_{\mathcal I_{ij}}(\mathcal X)\|_{\Sigma_{ij}}^2 +
+\sum_{(i,l)} \rho_{\mathrm{Huber}}\!\Big(\|\mathbf r_{\mathcal C_{il}}(\mathcal X)\|^2\Big),
+$$
+
+over keyframe poses, velocities, IMU biases and 3D landmarks. Gauss–Newton
+normal equations `H δ = -g` are solved with Levenberg–Marquardt damping and a
+**Schur complement** that eliminates the block-diagonal landmark Hessian `H_ll`
+(one `3×3` inverse per landmark, `O(M)` time), then factorizes the reduced pose
+system with sparse Cholesky and back-substitutes the landmark updates:
+
+$$
+\mathbf R = \mathbf H_{pp} - \mathbf H_{pl}\mathbf H_{ll}^{-1}\mathbf H_{lp},
+\qquad
+\mathbf{\delta} \mathbf P = -\mathbf R^{-1}\big(\mathbf g_p - \mathbf H_{pl}\mathbf H_{ll}^{-1}\mathbf g_l\big).
+$$
+
+In the verification suite this recovers a ground-truth `3D` trajectory from
+noisy IMU + pixel measurements (with **15% outlier correspondences**, handled by
+the Huber loss) to an **absolute trajectory error `ATE_RMSE < 0.03 m`**.
+
+## iLQR nonlinear MPC
+
+A `12`-state `6-DoF` quadrotor `x = (p, φ, v, ω)` with `R = Exp(φ) ∈ SO(3)` is
+actuated by four rotor thrusts `u = [f₁,f₂,f₃,f₄]`. The discrete RK4
+linearization `(A_k, B_k)` feeds the **backward Riccati pass**
+
+$$
+\begin{aligned}
+Q_u &= l_u + B_k^\top V_x, & Q_{uu} &= l_{uu} + B_k^\top V_{xx}B_k, \\
+K_k &= -Q_{uu}^{-1}Q_{ux}, & k_k &= -Q_{uu}^{-1}Q_u, \\
+V_x &= Q_x + K_k^\top Q_u, & V_{xx} &= Q_{xx} - K_k^\top Q_{uu}K_k,
+\end{aligned}
+$$
+
+with Levenberg–Marquardt regularization on `Q_uu` and an Armijo line-search
+forward rollout that accumulates smooth **log-barrier** penalties around
+cylindrical obstacles, giving a stabilizable receding-horizon flight controller
+driven entirely by the noisy VIO state estimate.
+
+## Testing
+
+Run `julia --project=. test/runtests.jl` (or `Pkg.test()` in CI). The bundled
+`ci.yml` runs on `julia 1.10` and `julia 1`.
+
+## License
+
+MIT — see [`LICENSE`](LICENSE).

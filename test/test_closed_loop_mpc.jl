@@ -1,0 +1,62 @@
+# Closed-loop MPC components: the iLQR regulator plans a trajectory that makes
+# progress toward the goal, the log-barrier keeps trajectories away from
+# cylindrical obstacles, and the VIO sliding-window estimator tracks the pose
+# of a gently moving vehicle using only noisy IMU + down-looking camera.
+using .KinetixSLAM
+using .KinetixSLAM: solve_ilqr, ILQRParams, QuadParams, CylinderObstacle,
+                    VIOEstimator, estimator_update!, _project_down,
+                    scene_obstacles, make_ground_map, se3, state_R,
+                    barrier_terms
+using LinearAlgebra, StaticArrays, Random
+
+rng = MersenneTwister(11)
+
+@testset "iLQR plans progress toward a goal" begin
+    quad = QuadParams()
+    goal = [2.0, 0.0, 1.0]
+    cp = ILQRParams(N=60, dt=0.05, quad=quad, max_iters=40, u_max=15.0,
+                    Q = Diagonal(vcat([2.,2.,8.],[1.,1.,2.],fill(0.3,3),fill(0.3,3))),
+                    Qf = Diagonal(vcat([6.,6.,12.],[3.,3.,5.],fill(0.6,3),fill(0.6,3))),
+                    R = 0.5 .* Matrix{Float64}(I, 4, 4))
+    x0 = [0.0,0.0,1.0, 0,0,0, 0,0,0, 0,0,0]
+    ref = zeros(12, cp.N)
+    for k in 1:cp.N
+        ref[1:3, k] .= goal
+    end
+    u_seq, x_seq, _ = solve_ilqr(x0, ref, cp)
+    d0 = norm(x0[1:3] - goal)
+    df = norm(x_seq[:, end][1:3] - goal)
+    @test df < d0          # the planned path strictly reduces distance to goal
+end
+
+@testset "log-barrier obstacle penalty" begin
+    quad = QuadParams()
+    obs = [CylinderObstacle(1.0, 0.0, 0.45)]
+    cp = ILQRParams(N=20, dt=0.05, quad=quad, obstacles=obs, barrier_w=3.0, barrier_range=2.0)
+    # point inside the barrier range costs more than a distant point
+    Lb_near, g, H = KinetixSLAM.barrier_terms([1.2, 0.0, 1.0], cp)
+    Lb_far, _, _ = KinetixSLAM.barrier_terms([5.0, 5.0, 1.0], cp)
+    @test Lb_near > Lb_far
+    @test Lb_far == 0.0
+end
+
+@testset "VIO estimator tracks a moving pose" begin
+    map = make_ground_map(scene_obstacles())
+    est = VIOEstimator(map)
+    for step in 1:5
+        p = SVector{3}(0.1 * (step - 1), 0.0, 1.0)
+        Ttrue = se3(Matrix{Float64}(I, 3, 3), p)
+        gyro = zeros(3, 10); acc = zeros(3, 10)
+        acc[:, :] .= [0.0, 0.0, 9.81]       # level, constant velocity
+        preint = preintegrate(gyro, acc, 0.01, SVector{3}(0.,0,0), SVector{3}(0.,0,0), 0.0, 0.0)
+        obs = Tuple{Int,SVector{2,Float64}}[]
+        for l in 1:size(map, 2)
+            uv = _project_down(map[:, l], Ttrue)
+            uv === nothing && continue
+            push!(obs, (l, uv))
+        end
+        est.last_gyro = SVector{3}(0.0,0,0)
+        xhat = estimator_update!(est, preint, obs, rng; iters=6)
+        @test norm(xhat[1:3] - p) < 0.5     # pose estimate within 0.5 m
+    end
+end

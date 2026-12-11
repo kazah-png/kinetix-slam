@@ -1,0 +1,22 @@
+# Julia
+Manifest.toml
+/coverage/
+*.cov
+*.mem
+*.jl.cov
+*.jl.*.mem
+
+# System / editor
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/
+*.kate-swp
+
+# Build / generated artifacts
+*.o
+*.so
+*.dll
+*.dylib
+/tmp/
