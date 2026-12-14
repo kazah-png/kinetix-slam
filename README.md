@@ -204,6 +204,28 @@ persistent attitude spin limit-cycle) to `J=(0.03, 0.03, 0.06)`.
 > loop itself is stable; hardening the estimator's sliding-window optimization
 > is the remaining open item.
 
+## Demonstrations
+
+The figures below are generated from the actual physics simulation (not
+hand-drawn): the ground-truth state is fed to `geometry_controller`, which flies
+the quadrotor through the staggered three-gate slalom and reaches the goal with
+**zero collisions**.
+
+**Top view** — the blue→orange trajectory weaves up, down and up around the
+three red gates, hitting each waypoint, while the right-hand panel shows that
+altitude stays pinned at `z = 1 m` and the pitch stays within a few degrees.
+
+<p align="center"><img src="docs/figures/slalom_trajectory.svg" width="640" alt="Slalom trajectory, top view and altitude/pitch profile"/></p>
+
+**Closed-loop architecture** — the end-to-end data flow: noisy IMU + camera
+feed the sliding-window VIO factor graph, whose estimate `x̂` drives the SE(3)
+geometric controller, and the rotor commands `u` actuate the RK4 quadrotor
+before re-entering the sensors.
+
+<p align="center"><img src="docs/figures/closed_loop_architecture.svg" width="640" alt="Closed-loop VIO + control architecture"/></p>
+
+All figures are editable SVGs under [`docs/figures/`](docs/figures/).
+
 ## Testing
 
 Run `julia --project=. test/runtests.jl` (or `Pkg.test()` in CI). The bundled

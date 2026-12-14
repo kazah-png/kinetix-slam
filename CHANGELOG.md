@@ -15,6 +15,9 @@
   (unstable) receding iLQR. Controller runs at 100 Hz; the VIO sliding-window
   estimator keyframes at 50 ms.
 - Regression test "geometric controller completes the slalom".
+- **Demo figures** (`docs/figures/`): an SVG of the actual slalom flight
+  (top view + altitude/pitch profile) and a closed-loop architecture diagram,
+  both embedded in the README.
 
 ### Fixed
 - **`_attitude_from_z` transpose bug.** The rotation matrix was assembled
