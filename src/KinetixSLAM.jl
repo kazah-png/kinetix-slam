@@ -33,7 +33,7 @@ export so3_exp, so3_log, hat, vee, so3_Jleft, so3_Jright,
        imu_residual, imu_jacobians, visual_residual, prior_residual,
        bias_rw_residual, optimize, absolute_trajectory_error,
        QuadParams, dynamics, step, mixer, state_R, quadrotor_linearize,
-       analytic_linearize,
+       analytic_linearize, geometry_controller, _attitude_from_z,
        CylinderObstacle, ILQRParams, solve_ilqr,
        run_closed_loop_demo
 

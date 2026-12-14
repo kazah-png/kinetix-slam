@@ -173,8 +173,36 @@ $$
 
 with Levenberg–Marquardt regularization on `Q_uu` and an Armijo line-search
 forward rollout that accumulates smooth **log-barrier** penalties around
-cylindrical obstacles, giving a stabilizable receding-horizon flight controller
-driven entirely by the noisy VIO state estimate.
+cylindrical obstacles.
+
+## Closed-loop control & current status
+
+The end-to-end demo (`run_closed_loop_demo`) couples the VIO sliding-window
+estimator with a **cascaded SE(3) geometric controller** (`geometry_controller`):
+
+* an outer PD loop computes a desired inertial acceleration,
+* the desired **thrust** is applied along the body `+z` and the attitude error
+  `e_R = ½(R_dᵀR − RᵀR_d)∨` drives a torque inner loop,
+* a `4×4` rotor **mixer** recovers `u = [f₁,f₂,f₃,f₄]`,
+* a smooth, bounded horizontal repulsion keeps the vehicle away from the
+  slalom gates.
+
+Given the **true state** the geometric controller tracks the staggered
+three-gate slalom and reaches the goal with **zero collisions** (regression
+covered by the test suite). Two genuine bugs were fixed to reach this point —
+`_attitude_from_z` returned the *transpose* of the desired attitude (so the
+body `+z` pointed away from the thrust direction), and the VIO estimator
+emitted `[p; v; φ; ω]` while the dynamics use `[p; φ; v; ω]` — plus the rotor
+inertia was raised from the unrealistically small `J=0.01` (which caused a
+persistent attitude spin limit-cycle) to `J=(0.03, 0.03, 0.06)`.
+
+> **Known limitation:** feeding the *noisy VIO estimate* back through the
+> controller still makes the coupled loop diverge on aggressive maneuvers — the
+> sliding-window bundle-adjustment backend is not yet numerically robust enough
+> to track the fast, high-tilt slalom (the estimator only converges cleanly on
+> the gentle, near-noise-free case exercised by the VIO test). The inner control
+> loop itself is stable; hardening the estimator's sliding-window optimization
+> is the remaining open item.
 
 ## Testing
 

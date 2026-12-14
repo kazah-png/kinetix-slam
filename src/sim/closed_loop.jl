@@ -20,22 +20,24 @@ const GYRO_BIAS_W = 0.0004
 const ACCEL_BIAS_W = 0.0008
 const PIX_NOISE = 0.5         # px
 const OUTLIER_FRAC = 0.08
-const CAMERA = PinholeCamera(180.0, 180.0, 320.0, 240.0)
+const CAMERA = PinholeCamera(55.0, 55.0, 320.0, 240.0)
 
 """
     scene_obstacles() -> Vector{CylinderObstacle}
 Vertical slalom cylinders the quadrotor must avoid.
 """
 function scene_obstacles()
-    return [CylinderObstacle(1.5,  0.0, 0.45),
-            CylinderObstacle(3.5,  1.4, 0.45),
-            CylinderObstacle(5.5, -1.4, 0.45),
-            CylinderObstacle(7.5,  0.0, 0.45)]
+    # a staggered slalom: the direct y=0 corridor is blocked by the first
+    # gate, so the vehicle must weave up, down and up around the three.
+    return [CylinderObstacle(2.0,  0.0, 0.5),
+            CylinderObstacle(4.0,  1.3, 0.5),
+            CylinderObstacle(6.0, -1.3, 0.5)]
 end
 
-scene_waypoints() = [SVector{3}(1.6, 0.0, 1.0),
-                     SVector{3}(3.0, 0.5, 1.0),
-                     SVector{3}(4.4, 0.0, 1.0)]
+scene_waypoints() = [SVector{3}(2.0,  1.4, 1.0),
+                     SVector{3}(4.0, -1.4, 1.0),
+                     SVector{3}(6.0,  1.4, 1.0),
+                     SVector{3}(7.5,  0.0, 1.0)]
 
 """
     make_ground_map(obstacles) -> Matrix{Float64}
@@ -43,8 +45,8 @@ scene_waypoints() = [SVector{3}(1.6, 0.0, 1.0),
 """
 function make_ground_map(obstacles=scene_obstacles())
     pts = Matrix{Float64}(undef, 3, 0)
-    for x in -0.5:0.5:9.5
-        for y in -3.0:0.5:3.0
+    for x in -0.5:0.5:12.0
+        for y in -4.0:0.5:4.0
             # skip points swallowed by obstacles
             inside = false
             for o in obstacles
@@ -173,13 +175,14 @@ function estimator_update!(est::VIOEstimator, imu_preint::IMUPreint,
     R = se3_rotation(last.T); t = se3_translation(last.T)
     φ = so3_log(R)
     ω = est.last_gyro - last.bg
-    return vcat(t, last.v, φ, ω)
+    # state layout [p; φ; v; ω] matches the quadrotor dynamics / controller
+    return vcat(t, φ, last.v, ω)
 end
 
 # ---------------------------------------------------------------------------
 # Main demo
 # ---------------------------------------------------------------------------
-function run_closed_loop_demo(; max_steps=400, verbose=false)
+function run_closed_loop_demo(; max_steps=2200, verbose=false)
     rng = Random.default_rng()
     quad = QuadParams()
     obstacles = scene_obstacles()
@@ -187,16 +190,11 @@ function run_closed_loop_demo(; max_steps=400, verbose=false)
     map = make_ground_map(obstacles)
     goal = waypoints[end]
 
-    ctrl_dt = 0.05
+    # The geometric controller is run at the fast 100 Hz rate (1 RK4 substep
+    # per call); the sliding-window VIO estimator keyframes at a slower cadence.
     sim_dt = 0.01
-    nsub = round(Int, ctrl_dt / sim_dt)
     dt_imu = sim_dt
-
-    cp = ILQRParams(N=45, dt=ctrl_dt, obstacles=obstacles, quad=quad,
-                    max_iters=40, u_max=15.0, barrier_w=3.0, barrier_range=1.0,
-                    Q = Diagonal(vcat([2.0,2.0,8.0], [1.0,1.0,2.0], fill(0.3,3), fill(0.3,3))),
-                    Qf = Diagonal(vcat([6.0,6.0,12.0], [3.0,3.0,5.0], fill(0.6,3), fill(0.6,3))),
-                    R = 0.5 .* Matrix{Float64}(I, 4, 4))
+    est_period = 5   # one VIO keyframe every 5 substeps = 50 ms
 
     x_true = [0.0,0.0,1.0, 0,0,0, 0,0,0, 0,0,0]
     bg_true = SVector{3}(GYRO_BIAS_W*randn(rng), GYRO_BIAS_W*randn(rng), GYRO_BIAS_W*randn(rng))
@@ -208,8 +206,10 @@ function run_closed_loop_demo(; max_steps=400, verbose=false)
     trajectory = SVector{3,Float64}[]
     collisions = 0
     u = [2.5,2.5,2.5,2.5]   # initial hover-ish
-    prev_u = nothing
     wp_idx = 1
+
+    gyro_buf = zeros(3, est_period); accel_buf = zeros(3, est_period)
+    filli = 0
 
     for step_ in 1:max_steps
         push!(trajectory, SVector{3}(x_true[1], x_true[2], x_true[3]))
@@ -229,52 +229,45 @@ function run_closed_loop_demo(; max_steps=400, verbose=false)
         target = wp_idx <= length(waypoints) ? waypoints[wp_idx] : goal
 
         # ---- controller (uses only the VIO estimate xhat) ----
-        # regulation to the active waypoint keeps the receding horizon stable
-        # (a natural deceleration as the waypoint is approached)
-        ref = zeros(12, cp.N)
-        for k in 1:cp.N
-            ref[1:3, k] .= target
-        end
-        u_seq, _, _ = solve_ilqr(xhat, ref, cp; init_u=prev_u)
-        u = u_seq[:, 1]
-        prev_u = u_seq
+        # a SE(3) geometric position/attitude controller tracks the active
+        # waypoint; the log-barrier term repels the vehicle from the slalom
+        # gates. No ground-truth pose is read inside the controller.
+        u = geometry_controller(xhat, target, quad; obstacles=obstacles)
 
-        # ---- physics + sensor simulation ----
-        gyro_samp = zeros(3, nsub); accel_samp = zeros(3, nsub)
-        for s in 1:nsub
-            x_true = step(x_true, u, sim_dt, quad)
-            spec, ωk = _imu_reading(x_true, u, quad)
-            gyro_samp[:, s] .= ωk .+ bg_true .+ (GYRO_NOISE/sqrt(sim_dt)) .* randn(rng, 3)
-            accel_samp[:, s] .= spec .+ ba_true .+ (ACCEL_NOISE/sqrt(sim_dt)) .* randn(rng, 3)
-            est.last_gyro = ωk .+ bg_true
-        end
-        # visual observation from newest true pose
-        pose_true = se3(state_R(x_true), SVector{3}(x_true[1], x_true[2], x_true[3]))
-        obs = Tuple{Int,SVector{2}}[]
-        for l in 1:size(map, 2)
-            uv = _project_down(map[:, l], pose_true)
-            uv === nothing && continue
-            uv_meas = uv .+ PIX_NOISE .* randn(rng, 2)
-            if rand(rng) < OUTLIER_FRAC
-                uv_meas = SVector{2}(320+300*rand(rng), 240+220*rand(rng))
-            end
-            push!(obs, (l, uv_meas))
-        end
+        # ---- physics + sensor simulation (1 substep @ 100 Hz) ----
+        x_true = step(x_true, u, sim_dt, quad)
+        spec, ωk = _imu_reading(x_true, u, quad)
+        filli += 1
+        gyro_buf[:, filli] .= ωk .+ bg_true .+ (GYRO_NOISE/sqrt(sim_dt)) .* randn(rng, 3)
+        accel_buf[:, filli] .= spec .+ ba_true .+ (ACCEL_NOISE/sqrt(sim_dt)) .* randn(rng, 3)
+        est.last_gyro = ωk .+ bg_true
 
-        # ---- estimator update ----
-        preint = preintegrate(gyro_samp, accel_samp, dt_imu,
+        preint = preintegrate(gyro_buf[:, 1:filli], accel_buf[:, 1:filli], dt_imu,
                               SVector{3}(0.0,0,0), SVector{3}(0.0,0,0),
                               GYRO_NOISE, ACCEL_NOISE)
-        if step_ % 1 == 0
+        if filli == est_period
+            # full-keyframe VIO update with visual observations
+            pose_true = se3(state_R(x_true), SVector{3}(x_true[1], x_true[2], x_true[3]))
+            obs = Tuple{Int,SVector{2}}[]
+            for l in 1:size(map, 2)
+                uv = _project_down(map[:, l], pose_true)
+                uv === nothing && continue
+                uv_meas = uv .+ PIX_NOISE .* randn(rng, 2)
+                if rand(rng) < OUTLIER_FRAC
+                    uv_meas = SVector{2}(320+300*rand(rng), 240+220*rand(rng))
+                end
+                push!(obs, (l, uv_meas))
+            end
             xhat = estimator_update!(est, preint, obs, rng; iters=8)
+            filli = 0
         else
-            # dead-reckon xhat from IMU preint using last estimate biases
+            # dead-reckon xhat from the partial IMU preint using last biases
             last = est.kfs[end]
             ΔRc,Δvc,Δpc = bias_correct(preint, last.bg, last.ba)
             Ri = se3_rotation(last.T); ti = se3_translation(last.T)
             Rj = Ri*ΔRc; vj = last.v + GRAVITY.*preint.Δt + Ri*Δvc
             tj = ti + last.v.*preint.Δt + 0.5.*GRAVITY.*preint.Δt^2 + Ri*Δpc
-            xhat = vcat(tj, vj, so3_log(Rj), est.last_gyro - last.bg)
+            xhat = vcat(tj, so3_log(Rj), vj, est.last_gyro - last.bg)
         end
 
         err = norm(SVector{3}(x_true[1],x_true[2],x_true[3]) - goal)

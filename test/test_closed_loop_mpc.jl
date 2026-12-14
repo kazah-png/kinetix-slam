@@ -5,8 +5,8 @@
 using .KinetixSLAM
 using .KinetixSLAM: solve_ilqr, ILQRParams, QuadParams, CylinderObstacle,
                     VIOEstimator, estimator_update!, _project_down,
-                    scene_obstacles, make_ground_map, se3, state_R,
-                    barrier_terms, step
+                    scene_obstacles, scene_waypoints, make_ground_map, se3, state_R,
+                    barrier_terms, step, geometry_controller
 using LinearAlgebra, StaticArrays, Random
 
 rng = MersenneTwister(11)
@@ -78,4 +78,42 @@ end
         xhat = estimator_update!(est, preint, obs, rng; iters=6)
         @test norm(xhat[1:3] - p) < 0.5     # pose estimate within 0.5 m
     end
+end
+
+# The SE(3) geometric position/attitude controller tracks the staggered slalom
+# waypoints and (given the exact state) reaches the goal with zero obstacle
+# collisions. This validates the inner control loop that the closed-loop demo
+# wraps with the VIO estimate.
+@testset "geometric controller completes the slalom" begin
+    quad = QuadParams()
+    obs = scene_obstacles()
+    wps = scene_waypoints()
+    goal = wps[end]
+    x = [0.0,0.0,1.0, 0,0,0, 0,0,0, 0,0,0]
+    wp = 1
+    coll = 0
+    reached = false
+    for st in 1:5000
+        if wp <= length(wps) && norm(x[1:3] .- wps[wp]) < 0.4
+            wp += 1
+        end
+        target = wp <= length(wps) ? wps[wp] : goal
+        u = geometry_controller(x, target, quad; obstacles=obs)
+        x = step(x, u, 0.01, quad)
+        for o in obs
+            if (x[1]-o.cx)^2 + (x[2]-o.cy)^2 < (o.r + 0.05)^2
+                coll += 1
+            end
+        end
+        er = norm(x[1:3] .- goal)
+        if er < 0.12 && norm(x[7:9]) < 0.3
+            reached = true
+            break
+        end
+        if norm(x[1:3]) > 25 || x[3] > 4.5
+            break
+        end
+    end
+    @test reached
+    @test coll == 0
 end

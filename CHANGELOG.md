@@ -1,5 +1,45 @@
 # Changelog
 
+## [1.1.0] — 2026-12-14
+
+### Added
+- **SE(3) geometric position/attitude controller** (`geometry_controller` in
+  `src/control/quadrotor.jl`): a cascaded geometric controller (outer PD on
+  position/velocity → desired inertial thrust → attitude inner loop → 4×4
+  rotor mixer) with a smooth, bounded horizontal obstacle repulsion. It tracks
+  the staggered slalom waypoints and reaches the goal with **0 collisions** on
+  the ideal (ground-truth) state, closing the autonomous-flight control loop
+  that the iLQR receding horizon could not stabilize.
+- **Closed-loop demo rewritten** (`run_closed_loop_demo`) to drive the
+  quadrotor from the VIO estimate via the geometric controller instead of the
+  (unstable) receding iLQR. Controller runs at 100 Hz; the VIO sliding-window
+  estimator keyframes at 50 ms.
+- Regression test "geometric controller completes the slalom".
+
+### Fixed
+- **`_attitude_from_z` transpose bug.** The rotation matrix was assembled
+  column-major with mixed components, returning the *transpose*, so the body
+  +z axis pointed **away** from the desired thrust direction (forward motion
+  accelerated backward and the attitude loop was unstable). Columns are now
+  `[x_b | y_b | z]`.
+- **VIO state-layout mismatch.** `estimator_update!` returned `[p; v; φ; ω]`
+  while the quadrotor dynamics/controller use `[p; φ; v; ω]`; the estimator
+  output is now consistently `[p; φ; v; ω]`.
+- **Unrealistic rotor inertia.** `QuadParams` default `J` raised from
+  `0.01` to `0.03` on the in-plane axes. The old value was so small that the
+  attitude loop entered a persistent spin limit-cycle (constant `ω≈0.7 rad/s`)
+  even with the correct controller, causing altitude to stick and diverge.
+- **Sliding-window observability.** The down-looking camera now uses a wide
+  field of view (`fx=fy=55`) and the ground landmark map covers `x∈[-0.5,12]`,
+  `y∈[-4,4]`, so the camera keeps tracking the map throughout the maneuver.
+  The slalom scene is now a staggered three-gate course that genuinely forces
+  avoidance (`scene_obstacles`/`scene_waypoints`).
+
+> Known limitation: the coupled closed loop (`VIO estimate → geometric
+> controller`) still requires a more numerically robust sliding-window bundle
+> adjustment to track aggressive maneuvers; the controller itself is stable and
+> closes the loop on the true state. See README.
+
 ## [1.0.1] — 2026-12-11
 
 ### Fixed

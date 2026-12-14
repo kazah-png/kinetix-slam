@@ -23,7 +23,7 @@ struct QuadParams{T}
     Tmin::T
     Tmax::T
 end
-QuadParams(; m=1.0, J=(0.01,0.01,0.02), L=0.3, c=0.01, g=9.81) =
+QuadParams(; m=1.0, J=(0.03,0.03,0.06), L=0.3, c=0.01, g=9.81) =
     QuadParams(m, SVector{3}(J), L, c, g, 0.0, 20.0)
 
 @inline _Jinv(p::QuadParams) = SVector{3}(1/p.J[1], 1/p.J[2], 1/p.J[3])
@@ -155,3 +155,95 @@ function _dω_du(p)
 end
 
 eye(n) = Matrix{Float64}(I, n, n)
+
+# --------------------------------------------------------------------------
+# geometric (SE(3)) position/attitude controller
+# --------------------------------------------------------------------------
+# Solves the 4x4 mixer for rotor forces from desired thrust + torques.
+const MIXER = [1.0 1 1 1; 1 0 -1 0; 0 1 0 -1; 1 -1 1 -1]
+const MIXER_INV = inv(MIXER)
+
+"""
+    geometry_controller(x, goal, quad; gains, obstacles) -> SVector{4}
+
+Standard cascaded SE(3) geometric controller: an outer PD loop produces a
+desired inertial thrust vector (gravity-compensated), attitude inner loops
+drive the body axis toward it, and a 4x4 mixer recovers the rotor thrusts.
+Optionally an obstacle repulsion term is added to the desired acceleration.
+"""
+function geometry_controller(x::AbstractVector, goal::AbstractVector, quad::QuadParams;
+                             kp_p=0.5, kd_p=1.1, kp_z=2.2, kd_z=2.6, kp_R=4.0, kd_R=2.5,
+                             obstacles=CylinderObstacle{Float64}[],
+                             barrier_w=2.0, barrier_range=0.6, barrier_power=2.0)
+    R = state_R(x)
+    p = SVector{3}(x[1], x[2], x[3])
+    v = SVector{3}(x[7], x[8], x[9])
+    ω = SVector{3}(x[10], x[11], x[12])
+    g = quad.g; m = quad.m
+    gup = SVector{3}(0.0, 0.0, g)
+    e3 = SVector{3}(0.0, 0.0, 1.0)
+
+    # outer PD on position/velocity: gentle horizontal, stiffer vertical so
+    # the over-lift caused by the translate-then-tilt transient is damped out
+    # quickly instead of letting altitude drift upward.
+    a_des = SVector{3}(kp_p*(goal[1]-p[1]) - kd_p*v[1],
+                       kp_p*(goal[2]-p[2]) - kd_p*v[2],
+                       kp_z*(goal[3]-p[3]) - kd_z*v[3])
+
+    # bounded, smooth horizontal obstacle repulsion: 0 at r+barrier_range,
+    # rising smoothly to at most barrier_w [m/s^2] at the cylinder surface.
+    # A gentle cap keeps the repulsion within the attitude authority so it
+    # nudges the vehicle around a gate instead of throwing it sideways.
+    for o in obstacles
+        pxy = SVector{2}(p[1] - o.cx, p[2] - o.cy)
+        d = norm(pxy)
+        R_in = o.r + barrier_range
+        if d < R_in
+            dir = d < 1e-6 ? SVector{2}(1.0, 0.0) : pxy ./ d
+            s = clamp(1.0 - d / R_in, 0.0, 1.0)      # 0 at outer range, 1 at core
+            strength = barrier_w * s^barrier_power
+            a_des = (a_des[1] + strength*dir[1],
+                     a_des[2] + strength*dir[2],
+                     a_des[3])
+        end
+    end
+    a_des = SVector{3}(a_des...)
+
+    # desired thrust direction and magnitude. T is the norm of the net
+    # inertial force, which balances gravity *exactly* when attitude matches
+    # the desired tilt, so altitude is not dragged upward during gentle
+    # translation.
+    aI = a_des .+ gup                            # desired net acceleration (inertial)
+    z_b_des = aI ./ max(norm(aI), 1e-6)          # desired body +z direction
+    T = m * norm(aI)
+    T = clamp(T, quad.Tmin + 0.1, quad.Tmax)
+
+    # desired attitude with z along z_b_des and level yaw (x horizontal)
+    R_d = _attitude_from_z(z_b_des)
+
+    # rotation error (body frame, standard geometric controller). This
+    # asymmetric form distinguishes R→R_d from R_d→R so the feedback drives
+    # the body toward R_d in both translation and leveling scenarios.
+    eR = 0.5 .* vee(R_d' * R - R' * R_d)
+    τ = -kp_R .* eR - kd_R .* ω
+
+    # invert the mixer: [T; τx; τy; τz] -> [f1 f2 f3 f4]
+    rhs = [T, τ[1]/quad.L, τ[2]/quad.L, τ[3]/quad.c]
+    u = MIXER_INV * rhs
+    clamp.(u, quad.Tmin, quad.Tmax)
+end
+
+# build a rotation with specified third column (body +z = z_des), keeping it
+# upright (choose the x axis horizontal) so yaw stays ~ level.
+function _attitude_from_z(z::SVector{3})
+    z = z ./ max(norm(z), 1e-9)
+    # pick a horizontal reference for x
+    ref = abs(z[1]) < 0.9 ? SVector{3}(1.0, 0, 0) : SVector{3}(0.0, 1, 0)
+    x_b = ref .- dot(ref, z) .* z
+    x_b = x_b ./ max(norm(x_b), 1e-9)
+    y_b = hat(z) * x_b
+    # columns are the body basis vectors (column-major fill): [x_b | y_b | z]
+    return SMatrix{3,3}(x_b[1], x_b[2], x_b[3],
+                        y_b[1], y_b[2], y_b[3],
+                        z[1], z[2], z[3])
+end
