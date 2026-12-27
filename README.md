@@ -231,6 +231,33 @@ All figures are editable SVGs under [`docs/figures/`](docs/figures/).
 Run `julia --project=. test/runtests.jl` (or `Pkg.test()` in CI). The bundled
 `ci.yml` runs on `julia 1.10` and `julia 1`.
 
+### Recorded CI evidence
+
+The [December 14, 2026 run](https://github.com/kazah-png/kinetix-slam/actions/runs/49191530712)
+for [b137327](https://github.com/kazah-png/kinetix-slam/commit/b1373277a7a9828cd13b169ef02db708bcd775f6)
+did not complete the test matrix successfully. The Julia 1.13.5 test
+step reported that the package project lacked the required name and UUID
+entries; the Julia 1.10.14 test step also failed and its job was marked
+cancelled. Coverage steps did not run. The build/setup steps alone
+are not evidence that the suite passed. This is a pinned observation
+for that commit; it is not a new local Julia test result.
+
+### Offline documentation checks
+
+The documentation assets can be checked with Python 3.9+ alone:
+
+```bash
+python3 scripts/check_docs.py
+python3 -m unittest discover -s scripts -p 'test_*.py'
+```
+
+This checks local inline Markdown links and quoted HTML resource paths
+outside fenced examples, rejects paths escaping the checkout, and parses
+existing SVG files as XML. It does not retrieve remote links, validate
+heading anchors, render figures, load the Julia package, or validate
+algorithm or experimental results. The six regression tests use inert text
+and SVG fixtures.
+
 ## License
 
 MIT — see [`LICENSE`](LICENSE).

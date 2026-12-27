@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Offline document and SVG integrity checks with six inert-fixture tests.
+- Pinned CI evidence distinguishing setup/build success from the failed
+  Julia test steps. No changes to the package, its tests or workflows.
+
 ## [1.1.0] — 2026-12-14
 
 ### Added

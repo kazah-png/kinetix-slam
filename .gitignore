@@ -20,3 +20,7 @@ Thumbs.db
 *.dll
 *.dylib
 /tmp/
+
+# Python documentation checks
+__pycache__/
+*.pyc
