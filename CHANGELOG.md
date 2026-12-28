@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Added
+- Independent, path-scoped offline documentation CI on Ubuntu 24.04
+  using Python 3.12. It runs only the local document/fixture checks.
+- Strict local URL path decoding, regular-file checks, containment
+  and symlink-cycle diagnostics. Nine inert documentation tests.
 - Offline document and SVG integrity checks with six inert-fixture tests.
 - Pinned CI evidence distinguishing setup/build success from the failed
   Julia test steps. No changes to the package, its tests or workflows.

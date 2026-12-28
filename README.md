@@ -252,11 +252,18 @@ python3 -m unittest discover -s scripts -p 'test_*.py'
 ```
 
 This checks local inline Markdown links and quoted HTML resource paths
-outside fenced examples, rejects paths escaping the checkout, and parses
-existing SVG files as XML. It does not retrieve remote links, validate
-heading anchors, render figures, load the Julia package, or validate
-algorithm or experimental results. The six regression tests use inert text
-and SVG fixtures.
+outside fenced examples, decodes local URL paths once, rejects malformed
+escapes, control characters, absolute paths and backslashes, and verifies
+that targets stay inside the checkout. Only regular documents and SVGs
+are read, and only regular files or directories are accepted as link
+targets. Symlink cycles and nonregular paths are reported rather than
+opened. Existing SVG files are parsed only as XML. Nine regression tests
+use inert text and SVG fixtures. The independent [documentation
+workflow](.github/workflows/docs-check.yml) uses Ubuntu 24.04 and Python
+3.12 with read-only permissions. It does not retrieve remote links,
+validate heading anchors, render figures, load the Julia package, or
+validate algorithm or experimental results. The Julia CI issue above
+remains separate from these documentation checks.
 
 ## License
 
