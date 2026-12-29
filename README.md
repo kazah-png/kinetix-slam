@@ -257,8 +257,14 @@ escapes, control characters, absolute paths and backslashes, and verifies
 that targets stay inside the checkout. Only regular documents and SVGs
 are read, and only regular files or directories are accepted as link
 targets. Symlink cycles and nonregular paths are reported rather than
-opened. Existing SVG files are parsed only as XML. Nine regression tests
-use inert text and SVG fixtures. The independent [documentation
+opened. Each document or SVG is read through one checked regular-file
+descriptor, using nonblocking/no-follow flags where available, a bound
+based on the observed size, and identity, extent and timestamp comparison
+before and after reading. Stable in-checkout symlinks remain accepted.
+This is a best-effort consistency check, not an atomic filesystem snapshot.
+Existing SVG files are parsed only as XML. Fourteen regression tests
+use inert text and SVG fixtures, including partial reads and replacement
+cases where supported. The independent [documentation
 workflow](.github/workflows/docs-check.yml) uses Ubuntu 24.04 and Python
 3.12 with read-only permissions. It does not retrieve remote links,
 validate heading anchors, render figures, load the Julia package, or

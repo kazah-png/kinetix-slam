@@ -11,6 +11,12 @@
 - Pinned CI evidence distinguishing setup/build success from the failed
   Julia test steps. No changes to the package, its tests or workflows.
 
+### Fixed
+- Read Markdown and SVG resources through one checked regular-file
+  descriptor, bound by the observed extent, and compare resolution
+  and metadata before accepting the bytes. Five additional inert
+  filesystem fixtures; no Julia package, algorithms, figures or Julia tests changed.
+
 ## [1.1.0] — 2026-12-14
 
 ### Added
