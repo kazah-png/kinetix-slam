@@ -11,9 +11,16 @@ from xml.etree import ElementTree
 
 
 ROOT = Path(__file__).resolve().parents[1]
-# The repository uses inline Markdown links and quoted HTML image attributes.
+# Inline Markdown, single-line reference definitions and quoted HTML paths.
 # This intentionally is not a full Markdown or external-link validator.
 INLINE = re.compile(r'\]\((?:<([^>]+)>|([^\s)]+))(?:\s+"[^"]*")?\)')
+# Common one-line definitions: [label]: destination "optional title".
+# Footnotes are not reference definitions. A definition is counted once,
+# independently of how often its label is used.
+REFERENCE = re.compile(
+    r"^ {0,3}\[(?!\^)(?:[^\]\\]|\\.)+\]:[ \t]*"
+    r"(?:<([^<>\r\n]+)>|([^\s<>]+))"
+    r"""(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*$""")
 HTML = re.compile(r'\b(?:src|href)\s*=\s*(["\'])(.*?)\1', re.IGNORECASE)
 FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})(.*)$")
 SVG = "{http://www.w3.org/2000/svg}svg"
@@ -34,6 +41,10 @@ def destinations(text):
                 fence = None
                 continue
         if fence is not None:
+            continue
+        reference = REFERENCE.match(line)
+        if reference:
+            yield number, reference.group(1) or reference.group(2)
             continue
         for match in INLINE.finditer(line):
             yield number, match.group(1) or match.group(2)

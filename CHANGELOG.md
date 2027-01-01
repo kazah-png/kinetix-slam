@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Added
+- Check single-line Markdown reference destinations at their declaration,
+  including angle-bracket paths and optional titles. Apply the existing
+  local path and SVG checks; two new inert fixtures.
 - Independent, path-scoped offline documentation CI on Ubuntu 24.04
   using Python 3.12. It runs only the local document/fixture checks.
 - Strict local URL path decoding, regular-file checks, containment

@@ -45,6 +45,39 @@ class DocumentationTests(unittest.TestCase):
         self.write("README.md", "![a](assets/a%20b.svg)\n<img src='assets/a b.svg'>")
         self.assertEqual(check(self.root), (1, 2, 1, []))
 
+    def test_single_line_reference_definitions_and_external_resources(self):
+        self.write("docs/a.md", "fixture")
+        self.write("outside assets/icon.svg", SVG)
+        self.write("docs/a b.md", "fixture")
+        self.write("README.md",
+                   "[A][doc] [A again][doc] ![Icon][image]\n"
+                   "[doc]: docs/a.md 'title'\n"
+                   " [image]: <outside assets/icon.svg> (title)\n"
+                   "   [other]: <docs/a b.md> \"unused\"\n"
+                   "[url]: https://example.invalid/a \"remote\"\n"
+                   "[anchor]: #a\n"
+                   "[^note]: not-a-file\n"
+                   "~~~md\n[example]: missing\n~~~\n"
+                   "    [indented]: missing\n")
+        self.assertEqual(check(self.root), (3, 3, 1, []))
+
+    def test_reference_destinations_use_existing_checks_and_line_numbers(self):
+        self.write("media/not-an-svg.svg", "<document/>")
+        self.write("README.md",
+                   "[A][missing] [A again][missing]\n"
+                   "[missing]: docs/missing.md\n"
+                   "[escape]: ../outside.md\n"
+                   "[picture]: media/not-an-svg.svg\n"
+                   "[encoded]: docs/%GG.md\n"
+                   "[^note]: not-a-file\n")
+        docs, links, images, errors = check(self.root)
+        self.assertEqual((docs, links, images), (1, 1, 1))
+        self.assertEqual(len(errors), 4)
+        self.assertIn("README.md:2: docs/missing.md: missing target", errors[0])
+        self.assertIn("README.md:3: ../outside.md: path leaves repository", errors[1])
+        self.assertIn("README.md:5: docs/%GG.md: malformed percent escape", errors[2])
+        self.assertIn("media/not-an-svg.svg: root is not an SVG element", errors[3])
+
     def test_missing_and_external_path_fail(self):
         self.write("README.md", "[Missing](docs/missing.md)\n[Escape](../outside.txt)\n[Absolute](/missing)")
         documents, links, images, errors = check(self.root)

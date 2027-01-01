@@ -251,8 +251,11 @@ python3 scripts/check_docs.py
 python3 -m unittest discover -s scripts -p 'test_*.py'
 ```
 
-This checks local inline Markdown links and quoted HTML resource paths
-outside fenced examples, decodes local URL paths once, rejects malformed
+This checks local inline Markdown links, single-line reference definitions
+and quoted HTML resource paths outside fenced examples. Reference
+destinations are checked once at their declaration (even if unused),
+with optional titles and angle-bracket paths; footnotes are not definitions.
+It decodes local URL paths once, rejects malformed
 escapes, control characters, absolute paths and backslashes, and verifies
 that targets stay inside the checkout. Only regular documents and SVGs
 are read, and only regular files or directories are accepted as link
@@ -262,7 +265,7 @@ descriptor, using nonblocking/no-follow flags where available, a bound
 based on the observed size, and identity, extent and timestamp comparison
 before and after reading. Stable in-checkout symlinks remain accepted.
 This is a best-effort consistency check, not an atomic filesystem snapshot.
-Existing SVG files are parsed only as XML. Fourteen regression tests
+Existing SVG files are parsed only as XML. Sixteen regression tests
 use inert text and SVG fixtures, including partial reads and replacement
 cases where supported. The independent [documentation
 workflow](.github/workflows/docs-check.yml) uses Ubuntu 24.04 and Python
