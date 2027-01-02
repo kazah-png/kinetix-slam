@@ -1,6 +1,8 @@
 """Portable document-checker tests using inert text and SVG fixtures."""
 
+import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -267,6 +269,59 @@ assert len(errors) == 1 and "changed before read" in errors[0], errors
             os.fstat(started[0])
         self.assertEqual(link.read_text(), "other")
         self.assertEqual((self.root / "docs/a.md").read_text(), "first")
+
+
+    def run_cli(self, *args):
+        # Execute a byte-identical copy of the checker in an inert fixture
+        # tree. No project implementation or non-documentation test runs.
+        checker = self.root / "scripts" / "check_docs.py"
+        checker.parent.mkdir(exist_ok=True)
+        shutil.copyfile(Path(__file__).with_name("check_docs.py"), checker)
+        return subprocess.run([sys.executable, "-B", str(checker), *args],
+                              cwd=self.root, timeout=5, capture_output=True, text=True)
+
+    def test_json_success_and_default_output_are_consistent(self):
+        self.write("README.md", "[Link](docs/valid.md) ![Image](assets/icon.svg)")
+        self.write("docs/valid.md", "fixture")
+        self.write("assets/icon.svg", SVG)
+        human = self.run_cli()
+        report = self.run_cli("--json")
+        self.assertEqual((human.returncode, report.returncode), (0, 0))
+        self.assertEqual(human.stdout, "2 Markdown files, 2 local links, 1 SVG resources checked.\n")
+        self.assertEqual((human.stderr, report.stderr), ("", ""))
+        self.assertEqual(json.loads(report.stdout),
+                         {"schema_version": 1, "markdown_files": 2, "local_links": 2,
+                          "svg_resources": 1, "ok": True, "errors": []})
+        self.assertEqual(report.stdout, self.run_cli("--json").stdout)
+        self.assertEqual(len(report.stdout.splitlines()), 1)
+
+    def test_json_failure_preserves_diagnostics_and_counts(self):
+        self.write("README.md", "[Missing](docs/%C3%B1.md)\n![Bad](assets/bad.svg)")
+        self.write("assets/bad.svg", "<document/>")
+        self.write("docs/plain.md", "fixture")
+        human = self.run_cli()
+        report = self.run_cli("--json")
+        self.assertEqual((human.returncode, report.returncode), (1, 1))
+        self.assertEqual(report.stderr, "")
+        result = json.loads(report.stdout)
+        self.assertEqual(result, {"schema_version": 1, "markdown_files": 2,
+                                  "local_links": 1, "svg_resources": 1, "ok": False,
+                                  "errors": human.stderr.splitlines()})
+        self.assertIn("missing target", result["errors"][0])
+        self.assertIn("root is not an SVG element", result["errors"][1])
+        self.assertEqual((self.root / "assets/bad.svg").read_text(), "<document/>")
+
+    def test_json_only_mode_and_invalid_argument_exit(self):
+        self.write("README.md", "fixture")
+        unknown = self.run_cli("--unknown")
+        self.assertEqual(unknown.returncode, 2)
+        self.assertEqual(unknown.stdout, "")
+        self.assertIn("unrecognized arguments", unknown.stderr)
+        empty = self.run_cli("--json")
+        self.assertEqual(empty.returncode, 0)
+        self.assertEqual(json.loads(empty.stdout),
+                         {"schema_version": 1, "markdown_files": 1, "local_links": 0,
+                          "svg_resources": 0, "ok": True, "errors": []})
 
 
 if __name__ == "__main__":

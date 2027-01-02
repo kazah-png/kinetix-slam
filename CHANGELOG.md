@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Added
+- Optional `python scripts/check_docs.py --json` emits one schema-versioned
+  report with Markdown, local-link and SVG counts, success and ordered
+  diagnostics. The default human summary and exit statuses are retained;
+  three offline CLI fixtures cover passing, failing and invalid invocations.
 - Check single-line Markdown reference destinations at their declaration,
   including angle-bracket paths and optional titles. Apply the existing
   local path and SVG checks; two new inert fixtures.

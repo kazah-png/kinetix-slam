@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Offline check of local Markdown links and existing SVG XML resources."""
 
+import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -159,11 +161,26 @@ def check(root):
     return len(documents), links, len(svgs), errors
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--json", action="store_true",
+                        help="emit one machine-readable summary on stdout")
+    args = parser.parse_args(argv)
     documents, links, images, errors = check(ROOT)
-    for error in errors:
-        print(error, file=sys.stderr)
-    print(f"{documents} Markdown files, {links} local links, {images} SVG resources checked.")
+    if args.json:
+        # Keep the existing counts and diagnostic order. Machine-readable
+        # mode deliberately separates all results from the human formatter.
+        print(json.dumps({"schema_version": 1,
+                          "markdown_files": documents,
+                          "local_links": links,
+                          "svg_resources": images,
+                          "ok": not errors,
+                          "errors": errors},
+                         ensure_ascii=True, separators=(",", ":")))
+    else:
+        for error in errors:
+            print(error, file=sys.stderr)
+        print(f"{documents} Markdown files, {links} local links, {images} SVG resources checked.")
     return int(bool(errors))
 
 
